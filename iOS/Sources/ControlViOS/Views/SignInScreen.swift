@@ -2,6 +2,10 @@ import ControlVCore
 import SwiftUI
 
 struct SignInScreen: View {
+    /// Replaces the default subtitle, e.g. from the paywall, where people
+    /// sign in with the account they pay for on the Mac.
+    var hint: String?
+
     @Environment(LicenseService.self) private var license
     @Environment(StoreKitSubscriptionManager.self) private var subscriptions
     @Environment(\.dismiss) private var dismiss
@@ -18,7 +22,7 @@ struct SignInScreen: View {
                 VStack(alignment: .leading, spacing: 18) {
                     BrandMark(size: 48)
                     Text(awaitingCode ? "Check your email" : "Sign in").font(.largeTitle.weight(.bold))
-                    Text(awaitingCode ? "We sent a 6-digit code to \(license.pendingMagicCodeEmail ?? email)." : "No password. We'll email you a 6-digit code.")
+                    Text(awaitingCode ? "We sent a 6-digit code to \(license.pendingMagicCodeEmail ?? email)." : hint ?? "No password. We'll email you a 6-digit code.")
                         .font(.body).foregroundStyle(.secondary)
 
                     VStack(alignment: .leading, spacing: 10) {

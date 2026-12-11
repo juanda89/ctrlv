@@ -110,7 +110,7 @@ final class SetupFlowUITests: XCTestCase {
     func test_app_useTranslateMenu() {
         // The Translate tab's editor: the sheet's field only shows while the
         // keyboard is added but unverified.
-        app.launchArguments = ["-ui.tab", "translate", "-ui.setupState", "keyboard"]
+        app.launchArguments = ["-ui.tab", "translate", "-ui.setupState", "keyboard", "-ui.licenseState", "trial"]
         app.launch()
         openTranslateSheet(typing: "Hola, cómo va todo por allá")
         save("app-translate-sheet", of: app)
@@ -122,7 +122,7 @@ final class SetupFlowUITests: XCTestCase {
     /// is tapped by position: the bottom of the card, under the medium sheet's
     /// header, language row, one-line source and two-line message.
     func test_app_translateSheet_subscribeOpensPaywall() {
-        app.launchArguments = ["-ui.tab", "translate", "-ui.setupState", "keyboard", "-ui.forceTranslateError", "trialExpired"]
+        app.launchArguments = ["-ui.tab", "translate", "-ui.setupState", "keyboard", "-ui.licenseState", "trial", "-ui.forceTranslateError", "trialExpired"]
         app.launch()
         openTranslateSheet(typing: "Hola, cómo va todo")
         save("upgrade-sheet", of: app)
@@ -145,7 +145,7 @@ final class SetupFlowUITests: XCTestCase {
     /// sheet is out of process (201,676 is the one-time consent's Continue,
     /// 201,738 the card's Subscribe, on an iPhone 17 Pro).
     func test_safari_translateSheet_subscribeThenReturn() {
-        app.launchArguments = ["-ui.setupState", "both", "-ui.forceTranslateError", "trialExpired"]
+        app.launchArguments = ["-ui.setupState", "both", "-ui.licenseState", "trial", "-ui.forceTranslateError", "trialExpired"]
         app.launch()
         sleep(2)
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
@@ -192,7 +192,7 @@ final class SetupFlowUITests: XCTestCase {
     /// Same through the share sheet: Share… → Control-V → Subscribe opens the
     /// paywall and closes the share sheet. Taps go by position (out of process).
     func test_app_shareSheet_subscribeOpensPaywall() {
-        app.launchArguments = ["-ui.tab", "translate", "-ui.setupState", "keyboard", "-ui.forceTranslateError", "trialExpired"]
+        app.launchArguments = ["-ui.tab", "translate", "-ui.setupState", "keyboard", "-ui.licenseState", "trial", "-ui.forceTranslateError", "trialExpired"]
         app.launch()
         pickFromEditMenu("Share", typing: "Hola, cómo va todo")
         sleep(2)
@@ -511,6 +511,51 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(settled.waitForExistence(timeout: 40), "paywall shows a price or Try again")
         XCTAssertTrue(app.buttons["paywall.signIn"].exists, "existing subscribers can sign in from the paywall")
         save("paywall-settled", of: app)
+    }
+
+    /// Sign in from the paywall with an account that has no plan (the App
+    /// Review demo account, whose code is never emailed: pass it as
+    /// TEST_RUNNER_DEMO_CODE). Either the plan is active and the paywall goes
+    /// away, or the paywall says which account has no plan. Signs out after.
+    func test_app_paywallSignIn_showsAccountWithoutPlan() throws {
+        let code = try XCTUnwrap(ProcessInfo.processInfo.environment["DEMO_CODE"], "TEST_RUNNER_DEMO_CODE")
+        app.launchArguments = ["-ui.setupState", "both", "-ui.showPaywall", "1"]
+        app.launch()
+        // Start signed out: an earlier run may have left the demo account in.
+        if app.buttons["paywall.switchAccount"].waitForExistence(timeout: 8) { signOutFromPaywall() }
+        let signIn = app.buttons["paywall.signIn"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 20), "Sign in on the paywall")
+        signIn.tap()
+        let email = app.textFields["you@example.com"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        // The field remembers the last email: put the cursor at the end, clear it.
+        email.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        let current = (email.value as? String) ?? ""
+        email.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2))
+        email.typeText("appreview@control-v.info")
+        app.buttons["Continue"].tap()
+        let codeField = app.textFields["123456"]
+        XCTAssertTrue(codeField.waitForExistence(timeout: 15), "code step")
+        codeField.tap()
+        codeField.typeText(code)
+        app.buttons["Verify"].tap()
+        let notice = app.staticTexts["Signed in as appreview@control-v.info"]
+        let noticeShown = notice.waitForExistence(timeout: 20)
+        sleep(2)  // the sign-in sheet finishes sliding away
+        save("paywall-after-signin", of: app)
+        XCTAssertTrue(noticeShown || !app.buttons["paywall.signIn"].exists, "notice, or the plan was active and the paywall closed")
+        if noticeShown {
+            signOutFromPaywall()
+            XCTAssertTrue(app.buttons["paywall.signIn"].waitForExistence(timeout: 5), "signed out: Sign in is back")
+        }
+    }
+
+    /// "Use another email" signs out and opens sign-in; close that sheet.
+    private func signOutFromPaywall() {
+        app.buttons["paywall.switchAccount"].tap()
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 5) { close.tap() }
+        sleep(2)
     }
 
     // MARK: - Helpers

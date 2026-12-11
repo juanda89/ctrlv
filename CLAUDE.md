@@ -96,6 +96,9 @@ windows/                         # Windows client (.NET 8). ControlV.Core = C# p
   sheets, verified in the simulator; the keyboard only says where to subscribe (4.4.1: keyboards open nothing but
   Settings). iOS keeps the Translate sheet up meanwhile, so it retries on `AccessSignal` (App Group stamp the app
   writes when the plan turns active or a purchase is linked).
+- iOS paywall: Mac (Stripe) subscribers sign in from it ("Subscribed on your Mac? Sign in"); signed in without a plan it
+  says which account and offers another email. Never link or point to buying on the web from the iOS app: outside the
+  US storefront that is steering (guideline 3.1.1) and gets the update rejected.
 
 ## Roadmap pointer
 Windows client planned (.NET 8 + WPF, Velopack, Azure Trusted Signing) reusing the backend as-is; ControlVCore is the port scope.

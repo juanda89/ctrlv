@@ -2,19 +2,23 @@ import ControlVCore
 import StoreKit
 import SwiftUI
 
-/// Full-screen subscription screen. Price and trial come from StoreKit.
-/// Dismissable while the trial is still running; mandatory once it ends.
-/// Shown as an overlay by RootTabView; `onClose` hides it.
+/// The subscription screen. Price and trial come from StoreKit. Dismissable
+/// while the trial runs; mandatory once it ends (RootTabView shows it as an
+/// overlay; `onClose` hides it). People who already pay on the Mac sign in
+/// from here: an account with Pro closes it, one without says so and stays.
+/// Nothing here points to buying outside the App Store (guideline 3.1.1).
 struct PaywallView: View {
     var onClose: () -> Void = {}
 
-    /// Fixed pricing for snapshots (App Review screenshot, design review). The
+    /// Fixed state for snapshots (App Review screenshot, design review). The
     /// StoreKit product is only available when the app runs from a scheme with
     /// a StoreKit configuration or against the real store, so screenshots taken
     /// any other way would show the "pricing unavailable" state.
     struct Preview {
         var priceText: String
         var trialDays: Int?
+        /// Shows the "signed in, no plan" notice without a real session.
+        var signedInEmail: String?
     }
     let preview: Preview?
 
@@ -23,7 +27,7 @@ struct PaywallView: View {
     @State private var isWorking = false
     @State private var hasLoaded = false
     @State private var trialDays: Int?
-    @State private var errorMessage: String?
+    @State private var message: String?
     @State private var showSignIn = false
 
     init(preview: Preview? = nil, onClose: @escaping () -> Void = {}) {
@@ -34,119 +38,245 @@ struct PaywallView: View {
     }
 
     var body: some View {
-        ZStack {
-            AuroraBackground()
-            ScrollView {
-                VStack(spacing: 22) {
-                    BrandMark(size: 72).padding(.top, 36)
-                    VStack(spacing: 8) {
-                        Text("Write in any language,\nlike a native.")
-                            .font(.system(size: 32, weight: .bold)).multilineTextAlignment(.center)
-                        Text("Select text in any app, tap Translate, and it's replaced with a natural translation.")
-                            .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 12)
-                    }
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        benefit("text.cursor", "Replace text in any app", "Select → Translate → Replace in Messages, WhatsApp, Mail, Notes.")
-                        benefit("person.wave.2", "Sounds like you", "Keeps your tone, slang and formatting. Five tones plus your own.")
-                        benefit("laptopcomputer.and.iphone", "Mac and iPhone", "One subscription, all your devices.")
-                        benefit("lock.shield", "Private by design", "Only the text you choose is sent. Never stored on our servers, never logged.")
-                    }
-                    .padding(18)
-                    .glassCard(24)
-
-                    pricing
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 28)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                hero
+                benefits
+                if let notice = accountNotice { noticeCard(notice) }
+                planCard
             }
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
         }
-        .overlay(alignment: .topTrailing) {
-            if canDismiss {
-                Button { onClose() } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                        // Interactive glass inside a Button label keeps the
-                        // touch for its own effect and the tap never closes.
-                        .glassPill(interactive: false)
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, 20)
-                .padding(.top, 8)
-                .accessibilityLabel("Not now")
-            }
-        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Color(.systemBackground).ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+        .overlay(alignment: .topTrailing) { closeButton }
         .task { if preview == nil { await load() } }
         .sheet(isPresented: $showSignIn) {
-            SignInScreen().presentationDetents([.large]).presentationDragIndicator(.visible)
+            SignInScreen(hint: "Use the email of your Control-V account on your Mac. We'll send you a 6-digit code.")
+                .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
         // A sign-in or a purchase that made the plan active ends the paywall.
         .onChange(of: isActive) { _, active in if active, preview == nil { onClose() } }
     }
 
-    // MARK: - Pricing
+    // MARK: - Sections
 
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            BrandMark(size: 36, shadow: false)
+            Text("Write in any language,\nlike a native.")
+                .font(.system(size: 28, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var benefits: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            benefit("text.cursor", "Replaces text in any app")
+            benefit("person.wave.2", "Keeps your tone and formatting")
+            benefit("laptopcomputer.and.iphone", "One plan for Mac and iPhone")
+            benefit("lock.shield", "Only the text you choose is sent")
+        }
+    }
+
+    private func benefit(_ symbol: String, _ title: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.callout.weight(.medium)).foregroundStyle(Brand.blue)
+                .frame(width: 24)
+            Text(title).font(.callout)
+        }
+    }
+
+    /// Name, length and price stated before the buy button (guideline 3.1.2),
+    /// the billed amount the largest of them; with a trial, when it ends.
     @ViewBuilder
-    private var pricing: some View {
-        VStack(spacing: 10) {
-            if let priceText = preview?.priceText ?? subscriptions.product?.displayPrice {
-                planSummary(price: priceText)
-                Button { Task { if let product = subscriptions.product { await purchase(product) } } } label: {
-                    VStack(spacing: 2) {
-                        Text(ctaTitle).font(.headline)
-                        Text(ctaDetail(price: priceText)).font(.caption).opacity(0.85)
+    private var planCard: some View {
+        if let price = priceText {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Control-V Pro · Monthly").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(price).font(.title2.weight(.bold))
+                            Text("/ month").font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
+                    Spacer(minLength: 0)
+                    if let trialDays {
+                        Text("\(trialDays) days free")
+                            .font(.caption.weight(.semibold)).foregroundStyle(Brand.blue)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Brand.blue.opacity(0.12), in: Capsule())
+                    }
+                }
+                if let trialDays {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 0) {
+                        timelineRow("Today", "Full access, free for \(trialDays) days.", highlighted: true, continues: true)
+                        timelineRow(chargeDate(afterDays: trialDays), "\(price) a month after that. Cancel before and you pay nothing.",
+                                    highlighted: false, continues: false)
+                    }
+                }
+            }
+            .padding(18)
+            .background(cardBackground)
+        } else if hasLoaded {
+            VStack(spacing: 12) {
+                Text(subscriptions.loadError ?? "Pricing couldn't be loaded. Check your connection and try again.")
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button { Task { await load() } } label: { Label("Try again", systemImage: "arrow.clockwise") }
+                    .buttonStyle(GlassButtonStyle())
+            }
+            .frame(maxWidth: .infinity)
+            .padding(18)
+            .background(cardBackground)
+        } else {
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+        }
+    }
+
+    private func timelineRow(_ title: String, _ detail: String, highlighted: Bool, continues: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 0) {
+                Circle()
+                    .fill(highlighted ? Brand.blue : Color(.tertiaryLabel))
+                    .frame(width: 10, height: 10)
+                    .padding(.top, 5)
+                if continues {
+                    Rectangle().fill(Color(.separator)).frame(width: 2).frame(maxHeight: .infinity)
+                }
+            }
+            .frame(width: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.bottom, continues ? 14 : 0)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Signed in with an account that has no plan (or one past due): says so,
+    /// and offers another email. Nothing points to buying elsewhere.
+    private func noticeCard(_ notice: AccountNotice) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.exclamationmark")
+                .font(.title3).foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(notice.title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                Text(notice.detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Use another email") { switchAccount() }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("paywall.switchAccount")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    /// Pinned at the bottom, like a checkout: the buy button is always in reach.
+    private var actionBar: some View {
+        VStack(spacing: 12) {
+            if priceText != nil {
+                Button { Task { await buy() } } label: {
+                    if isWorking { ProgressView().tint(.white) } else { Text(trialDays == nil ? "Subscribe" : "Start free trial") }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(isWorking)
-            } else if hasLoaded {
-                VStack(spacing: 10) {
-                    Text(subscriptions.loadError ?? "Pricing couldn't be loaded. Check your connection and try again.")
-                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button { Task { await load() } } label: { Label("Try again", systemImage: "arrow.clockwise") }
-                        .buttonStyle(GlassButtonStyle())
+                Text(trialDays == nil ? "Renews monthly. Cancel anytime in Settings."
+                                      : "No charge today. Renews monthly, cancel anytime.")
+                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // People who pay on the Mac sign in instead of buying again.
+            if accountEmail == nil {
+                HStack(spacing: 4) {
+                    Text("Subscribed on your Mac?").foregroundStyle(.secondary)
+                    Button("Sign in") { showSignIn = true }
+                        .fontWeight(.semibold).foregroundStyle(Brand.blue)
+                        .accessibilityIdentifier("paywall.signIn")
                 }
-                .padding(.vertical, 4)
-            } else {
-                ProgressView().padding(.vertical, 16)
+                .font(.subheadline)
             }
-            Button("Restore purchase") { Task { await restore() } }
-                .font(.subheadline).foregroundStyle(.secondary).disabled(isWorking)
-            // People who already pay on the Mac sign in instead of buying again.
-            if !license.isSignedIn {
-                Button { showSignIn = true } label: { Text("Already subscribed? Sign in with email") }
-                    .font(.subheadline).foregroundStyle(Brand.blue)
-                    .accessibilityIdentifier("paywall.signIn")
-            }
-            HStack(spacing: 16) {
-                Link("Terms of Use (EULA)", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                Link("Privacy Policy", destination: URL(string: "https://control-v.info/privacy")!)
+            HStack(spacing: 6) {
+                Button("Restore purchase") { Task { await restore() } }.disabled(isWorking)
+                Text("·")
+                Link("Terms", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
+                Text("·")
+                Link("Privacy", destination: URL(string: "https://control-v.info/privacy")!)
             }
             .font(.footnote).foregroundStyle(.secondary)
-            if let errorMessage {
-                Text(errorMessage).font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground).ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    @ViewBuilder
+    private var closeButton: some View {
+        if canDismiss {
+            Button { onClose() } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 34, height: 34)
+                    .background(Color(.secondarySystemBackground), in: Circle())
             }
+            .buttonStyle(.plain)
+            .padding(.trailing, 20)
+            .padding(.top, 10)
+            .accessibilityLabel("Not now")
         }
     }
 
-    /// Title, length and price of the subscription plus the renewal terms,
-    /// stated before the buy button (App Review guideline 3.1.2).
-    private func planSummary(price: String) -> some View {
-        VStack(spacing: 4) {
-            Text("Control-V Pro · Monthly").font(.headline)
-            Text(renewalTerms(price: price))
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 8)
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(Color(.secondarySystemGroupedBackground))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(.separator).opacity(0.5)))
+            .shadow(color: .black.opacity(0.06), radius: 14, y: 6)
     }
 
-    private func renewalTerms(price: String) -> String {
-        let billing = trialDays.map { "Free for \($0) days, then \(price) per month." } ?? "\(price) per month."
-        return billing + " Renews automatically every month until you cancel. Cancel anytime in Settings › your name › Subscriptions, at least 24 hours before renewal."
+    // MARK: - State
+
+    /// The price as StoreKit gives it, without decimals when it has none
+    /// ("$ 24.900" rather than "$ 24.900,00").
+    private var priceText: String? {
+        if let preview { return preview.priceText }
+        guard let product = subscriptions.product else { return nil }
+        var value = product.price
+        var whole = Decimal()
+        NSDecimalRound(&whole, &value, 0, .plain)
+        return whole == product.price
+            ? product.price.formatted(product.priceFormatStyle.precision(.fractionLength(0)))
+            : product.displayPrice
+    }
+
+    private var accountEmail: String? {
+        if let email = preview?.signedInEmail { return email }
+        return license.isSignedIn ? license.storedEmail : nil
+    }
+
+    struct AccountNotice { let title: String; let detail: String }
+
+    private var accountNotice: AccountNotice? {
+        if preview == nil, case .invalid(let reason) = license.state {
+            return AccountNotice(title: "Payment issue", detail: reason)
+        }
+        guard let email = accountEmail, !isActive else { return nil }
+        return AccountNotice(title: "Signed in as \(email)", detail: "This account has no Pro plan.")
     }
 
     private var isActive: Bool {
@@ -162,15 +292,9 @@ struct PaywallView: View {
         }
     }
 
-    private var ctaTitle: String {
-        if let trialDays { return "Start \(trialDays)-day free trial" }
-        return "Subscribe to Control-V Pro"
-    }
-
-    private func ctaDetail(price: String) -> String {
-        trialDays == nil
-            ? "\(price) / month · cancel anytime"
-            : "Then \(price) / month · cancel anytime"
+    private func chargeDate(afterDays days: Int) -> String {
+        let date = Calendar.current.date(byAdding: .day, value: days, to: .now) ?? .now
+        return date.formatted(.dateTime.month(.abbreviated).day())
     }
 
     // MARK: - Actions
@@ -183,7 +307,7 @@ struct PaywallView: View {
     }
 
     /// Days of free trial this Apple ID is actually eligible for (nil = none,
-    /// so the CTA says "Subscribe" instead of promising a trial it won't get).
+    /// so the button says "Subscribe" instead of promising a trial it won't get).
     private static func freeTrialDays(for product: Product?) async -> Int? {
         guard let subscription = product?.subscription,
               let offer = subscription.introductoryOffer,
@@ -198,30 +322,33 @@ struct PaywallView: View {
         }
     }
 
-    private func purchase(_ product: Product) async {
-        errorMessage = nil; isWorking = true; defer { isWorking = false }
+    private func buy() async {
+        guard let product = subscriptions.product else { return }
+        message = nil; isWorking = true; defer { isWorking = false }
         do {
             try await subscriptions.purchase(product)
             if subscriptions.isSubscribed { onClose() }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { message = error.localizedDescription }
     }
 
     private func restore() async {
-        errorMessage = nil; isWorking = true; defer { isWorking = false }
+        message = nil; isWorking = true; defer { isWorking = false }
         do {
             try await subscriptions.restore()
-            if subscriptions.isSubscribed { onClose() } else { errorMessage = "No active subscription found for this Apple Account." }
-        } catch { errorMessage = error.localizedDescription }
+            if subscriptions.isSubscribed {
+                onClose()
+            } else {
+                message = accountEmail == nil
+                    ? "No App Store purchase found for this Apple Account. Subscribed on your Mac? Sign in below."
+                    : "No App Store purchase found for this Apple Account."
+            }
+        } catch { message = error.localizedDescription }
     }
 
-    private func benefit(_ symbol: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(.white)
-                .frame(width: 34, height: 34).background(Brand.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold))
-                Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
+    private func switchAccount() {
+        license.signOut()
+        AppGroupBridge.syncSessionToken(from: license)
+        message = nil
+        showSignIn = true
     }
 }

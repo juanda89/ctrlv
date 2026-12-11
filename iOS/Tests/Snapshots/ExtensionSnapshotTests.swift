@@ -138,11 +138,19 @@ final class ExtensionSnapshotTests: XCTestCase {
         let license = LicenseService(openURLHandler: { _ in }, startBackgroundTasks: false)
         license.applyDebugState(.trial(daysRemaining: 9))
         let subscriptions = StoreKitSubscriptionManager(licenseService: license)
-        let paywall = PaywallView(preview: .init(priceText: "$4.99", trialDays: 14))
-            .environment(license)
-            .environment(subscriptions)
-        try snapshot(paywall, size: CGSize(width: 402, height: 874), name: "paywall-review", background: .systemBackground)
-        try snapshot(paywall, size: CGSize(width: 402, height: 874), name: "paywall-review-dark", dark: true, background: .systemBackground)
+        let size = CGSize(width: 402, height: 874)
+        let states: [(String, PaywallView.Preview, Bool)] = [
+            ("paywall-review", .init(priceText: "$4.99", trialDays: 14), false),
+            ("paywall-review-dark", .init(priceText: "$4.99", trialDays: 14), true),
+            // Colombian price, Apple ID already used its trial.
+            ("paywall-no-trial", .init(priceText: "$ 24.900", trialDays: nil), false),
+            // Signed in with an account that has no plan (Mac subscribers use another email).
+            ("paywall-signed-in-no-plan", .init(priceText: "$ 24.900", trialDays: 14, signedInEmail: "you@example.com"), false),
+        ]
+        for (name, preview, dark) in states {
+            let paywall = PaywallView(preview: preview).environment(license).environment(subscriptions)
+            try snapshot(paywall, size: size, name: name, dark: dark, background: .systemBackground)
+        }
     }
 
     /// The Spanish layout must carry Ñ in the middle row; the simulator runs in
