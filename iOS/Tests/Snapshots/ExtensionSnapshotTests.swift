@@ -49,6 +49,38 @@ final class ExtensionSnapshotTests: XCTestCase {
         return (state, services)
     }
 
+    /// The bar's three slots: as typed (quoted) when a space would change the
+    /// word or the keyboard does not know it, then what applies, then the rest.
+    func test_suggestionBar_slots() {
+        typealias Service = TypingAutocompleteService
+        let corrected = Service.bar(for: "teh", .init(autocorrection: "the", candidates: ["the", "tech", "ten"], typedIsKnown: false))
+        XCTAssertEqual(corrected.map(\.text), ["teh", "the", "tech"])
+        XCTAssertEqual(corrected.map(\.type), [.unknown, .autocorrect, .regular])
+        let unknown = Service.bar(for: "zorg", .init(autocorrection: nil, candidates: ["zone"], typedIsKnown: false))
+        XCTAssertEqual(unknown.map(\.type), [.unknown, .regular])
+        let known = Service.bar(for: "hel", .init(autocorrection: nil, candidates: ["hello", "help", "held", "helmet"], typedIsKnown: true))
+        XCTAssertEqual(known.map(\.text), ["hello", "help", "held"])
+        XCTAssertTrue(ControlVActionHandler.needsSpace(after: "Hello"))
+        XCTAssertTrue(ControlVActionHandler.needsSpace(after: "Hello,"))
+        XCTAssertFalse(ControlVActionHandler.needsSpace(after: "Hello "))
+        XCTAssertFalse(ControlVActionHandler.needsSpace(after: "¿"))
+        XCTAssertFalse(ControlVActionHandler.needsSpace(after: ""))
+    }
+
+    /// The typing brain end to end, on the word lists bundled with the keyboard.
+    func test_typingBrain_readsBothLanguages() {
+        let brain = TypingBrain(language: .english, store: UserDefaults(suiteName: "typing-brain-tests-\(UUID().uuidString)")!)
+        XCTAssertEqual(brain.suggestions(for: "teh", context: "teh").autocorrection, "the")
+        XCTAssertEqual(brain.suggestions(for: "tambien", context: "hola como estas tambien").autocorrection, "también")
+        XCTAssertNil(brain.suggestions(for: "gracias", context: "gracias").autocorrection, "Spanish on the English keyboard is left alone")
+        XCTAssertEqual(brain.predictions(after: ""), ["I", "The", "I'm"])
+        XCTAssertEqual(brain.predictions(after: "Hola, muchas "), ["gracias"])
+        brain.keepAsTyped("teh")
+        XCTAssertNil(brain.suggestions(for: "teh", context: "teh").autocorrection)
+        brain.setSwiped("hello", alternatives: ["help", "hell"])
+        XCTAssertEqual(brain.suggestions(for: "hello", context: "hello").candidates, ["help", "hell"])
+    }
+
     /// Without Full Access the V key fixes typos with iOS's spell checker.
     func test_offlineSpelling_fixesTypos_keepsNamesAndCase() {
         let english = OfflineSpelling.correct("I wnat to see the documnet", preferred: ["en"])
@@ -93,6 +125,15 @@ final class ExtensionSnapshotTests: XCTestCase {
             let flow = TranslateFlow(hasFullAccess: true, actions: .noop)
             flow.applyPreview(phase: .upgrade, upgrade: error)
             try snapshot(ControlVKeyboardView(services: services, state: state, flow: flow), size: Self.keyboardSize, name: name, background: Self.lightKeyboard, ignoresSafeArea: true)
+        }
+        // The suggestion bar: the word as typed (quoted), what a space will
+        // apply (on the pill), the next best.
+        for dark in [false, true] {
+            let (state, services) = makeKeyboard(language: .english, dark: dark)
+            state.autocompleteContext.suggestionsFromService = [.init(text: "teh", type: .unknown), .init(text: "the", type: .autocorrect), .init(text: "tech")]
+            let view = ControlVKeyboardView(services: services, state: state, flow: TranslateFlow(hasFullAccess: true, actions: .noop))
+            try snapshot(view, size: Self.keyboardSize, name: dark ? "kb-suggestions-dark" : "kb-suggestions", dark: dark,
+                         background: dark ? Self.darkKeyboard : Self.lightKeyboard, ignoresSafeArea: true)
         }
         let (state, services) = makeKeyboard(language: .english, dark: true)
         let flow = TranslateFlow(hasFullAccess: true, actions: .noop)

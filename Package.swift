@@ -7,6 +7,7 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "ControlVCore", targets: ["ControlVCore"]),
+        .library(name: "KeyboardEngine", targets: ["KeyboardEngine"]),
     ],
     dependencies: [
         .package(url: "https://github.com/soffes/HotKey", from: "0.2.1"),
@@ -19,6 +20,13 @@ let package = Package(
             dependencies: [],
             path: "Sources/ControlVCore"
         ),
+        // The iOS keyboard's typing brain (word lists, suggestions, swipe
+        // typing), kept free of UIKit so `swift test` exercises it on the Mac.
+        .target(
+            name: "KeyboardEngine",
+            dependencies: [],
+            path: "Sources/KeyboardEngine"
+        ),
         .executableTarget(
             name: "InstantTranslator",
             dependencies: [
@@ -28,6 +36,11 @@ let package = Package(
                 .product(name: "TelemetryDeck", package: "SwiftSDK"),
             ],
             path: "Sources/InstantTranslator"
+        ),
+        .testTarget(
+            name: "KeyboardEngineTests",
+            dependencies: ["KeyboardEngine"],
+            path: "Tests/KeyboardEngineTests"
         ),
         .testTarget(
             name: "InstantTranslatorTests",

@@ -90,8 +90,8 @@ Verified end to end on the iOS 26.5 simulator with `Tests/UITests/SetupFlowUITes
 
 The keyboard engine is [KeyboardKit](https://github.com/KeyboardKit/KeyboardKit) **9.9.1**:
 the last release with full sources under MIT (10.x became a closed binary that needs a
-license key; Pro tiers start at USD 50/month and are what autocomplete/autocorrect would
-cost — no KeyboardKit tier does swipe typing). It provides what a hand-made engine kept
+license key; Pro tiers start at USD 50/month for autocomplete/autocorrect, and no tier does
+swipe typing: ours is our own, see the next section). It provides what a hand-made engine kept
 getting wrong: gestures with no dead spots (cells tile the whole keyboard, verified by tapping
 1 pt either side of every edge), several fingers down at once, Apple-style input callouts and
 accent callouts, repeat on backspace, autocapitalization, double-space period, keyboard clicks.
@@ -118,6 +118,104 @@ Two KeyboardKit details worth knowing: the toolbar slot is sized by
 `.autocompleteToolbarStyle(.init(height:))`, not by the toolbar style; and the 9.9.1 service
 classes live in a folder called `_Deprecated` but are the supported customization points
 (`iPhoneLayoutService`, `StandardStyleService`, `StandardActionHandler`).
+
+### Typing help: suggestions, autocorrect and swipe, in English and Spanish at once
+
+What the system keyboard does and ours did not, built to behave the same way:
+
+- **The bar above the keys** has three slots: the word as typed in quotes, the correction a
+  space will apply (on a pill), and a completion. After a space it offers next words.
+- **A space or a punctuation mark applies the correction.** A backspace right after puts the
+  typed word back and leaves it alone until the keyboard next comes up; a tap on the quoted
+  word teaches it for good (`typing.learnedWords` in the extension's defaults).
+- **Swipe typing:** slide a finger over the letters and lift. The trail is drawn, the word
+  lands with no space after it (the next word brings its own), a backspace right after takes
+  the whole word away, and the other readings of the path wait in the bar.
+- **Two languages, always.** The keyboard language (hold V → the EN/ES chip with the keyboard
+  icon; it starts as the phone's) decides the layout (Ñ) and breaks ties. The sentence being typed decides
+  which language corrects it, so "necesito ayuda" is fixed as Spanish on the English layout.
+
+None of it needs Full Access or the network, and nothing typed is logged or sent: the only
+thing kept is the list of words the user taught, on the phone.
+
+**Where it lives.** `Sources/KeyboardEngine` (Swift package target, no UIKit, tested on the
+Mac): `Lexicon` (memory-mapped word list), `SuggestionEngine` (corrections and completions:
+edit distance weighted by which keys are neighbours), `SwipeDecoder` (compares the finger's
+path with the ideal path of every word that starts and ends near where the finger did),
+`SentenceLanguage`, `NextWords` (a hand-written table, not a language model). In
+`KeyboardExtension/`: `TypingBrain` (owns the above on one serial queue),
+`TypingAutocompleteService` (KeyboardKit's `AutocompleteService`), `SuggestionBar`,
+`SwipeTyping` (trail and key frames) and the typing half of `ControlVActionHandler`.
+
+**The word lists** (`Resources/Keyboard/lexicon-{en,es}.bin`, 3.2 + 5.3 MB) come from the
+open-source Android keyboard (Apache 2.0; the notice ships in the bundle). To change them see
+`scripts/keyboard-lexicon/README.md`.
+
+**Rules that cost a bug each:**
+
+- **No `UITextChecker` in the keyboard.** Using it as a spell-check oracle cost 14 MB in a
+  process iOS kills for memory. The engine costs 1.3 MB for both languages (measured alone,
+  release build); rare words live in the word list instead, flagged "known, never offered".
+- **`TypingBrain.shared` is one per process.** iOS keeps the extension's process and makes a
+  new view controller each time the keyboard comes up; `beginSession()` clears what belonged
+  to the last text.
+- **The correction is worked out at the space, from the word then in the field.** The bar is
+  filled asynchronously and can be one keystroke behind a fast typist.
+- **Spanish accents.** An accent that was typed is never removed or moved. A plain word gains
+  one only when the plain form is not a word ("tambien") or is hardly ever meant ("numero").
+  Verb twins that differ on the last vowel ("busco"/"buscó") are offered, never imposed: the
+  word lists come from written text, where the past tense wins, and would turn every
+  "te ayudo" into "te ayudó". The exceptions are `Tuning.finalAccentTwins` ("mas" → "más").
+- **A capital typed in the middle of a sentence is a name:** offered a correction, never given
+  one. Same for a word with mixed capitals.
+- **KeyboardKit drops suggestions we need:** `performAutocomplete` skips a text it has already
+  seen and `resetAutocomplete` empties the bar whenever the cursor moves. Both are overridden
+  in `KeyboardViewController`, or the bar is empty in an empty field.
+- **A swipe is read from one key's gesture.** KeyboardKit gives each key its own drag, in that
+  key's coordinates, so the path is the key's frame (reported through a preference key in the
+  `controlv.keyboard` space) plus the drag. It becomes a swipe after 0.55 of a key width.
+- **Lifting the finger after holding V must not translate.** The hold opens the options; the
+  release that follows is swallowed (`heldTranslateKey`).
+
+**Measured on 2026-12-15** with the shipped word lists (`swift test -c release`), on common
+words typed or swiped by a simulated careless finger (it lands 0.22 of a key from each
+letter, cuts corners and trembles):
+
+| | English | Spanish |
+| --- | --- | --- |
+| Typos fixed by a space | 91.6% | 92.3% |
+| Typos changed to the wrong word | 2.2% | 2.3% |
+| Typos left as typed | 6.2% | 5.4% |
+| Swipes read right, first guess | 95.4% | 95.2% |
+| Swipes read right, in the bar's three | 98.7% | 99.2% |
+| Time per word (Mac) | 1.1 ms | 1.6 ms |
+
+The tests fail below 80% typos fixed, above 6% wrong, or below 85% / 95% for swipes. These
+are simulated fingers: they catch regressions and compare tunings, and they are not a
+measurement of real hands on a phone.
+
+**Running the tests.** The engine, on the Mac:
+
+```bash
+swift test -c release -Xswiftc -enable-testing --filter KeyboardEngineTests
+```
+
+The keyboard itself, in the simulator (`Tests/UITests/KeyboardTypingUITests.swift` types,
+corrects, swipes with real touch paths and switches language). Once per simulator, add the
+keyboard and Full Access with `SetupFlowUITests/test_settings_addKeyboard` and
+`test_settings_allowFullAccess`, and tell the simulator to keep the software keyboard up (after
+XCUITest types once, it hides it for good and every keyboard test fails on a missing key):
+
+```bash
+xcrun simctl spawn booted defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO
+```
+
+```bash
+xcodebuild test -project ControlV.xcodeproj -scheme Control-V -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:'Control-V UITests/KeyboardTypingUITests'
+```
+
+Synthesised swipes need 0.05 s per point (`CVTouchPath`): faster and the simulator merges
+them into three points, which decode as a two-letter word.
 
 ### Three ways to translate from any app
 

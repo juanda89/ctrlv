@@ -48,6 +48,9 @@ final class TranslateFlow: ObservableObject {
     @Published var settings = ExtensionBridge.loadSettings()
     /// Language and tone chips in the band above the keys (long press on V).
     @Published var showsOptions = false
+    /// The language of the keys and corrections, next to those chips.
+    @Published private(set) var keyboardLanguage = KeyboardLanguage.current
+    var onKeyboardLanguageChange: (KeyboardLanguage) -> Void = { _ in }
 
     private(set) var detectedText = ""
     private(set) var translatedText = ""
@@ -86,6 +89,13 @@ final class TranslateFlow: ObservableObject {
     func select(tone: Tone) {
         settings.tone = tone
         ExtensionBridge.save(settings)
+    }
+
+    func select(keyboardLanguage language: KeyboardLanguage) {
+        guard language != keyboardLanguage else { return }
+        KeyboardLanguage.current = language
+        keyboardLanguage = language
+        onKeyboardLanguageChange(language)
     }
 
     func dismissStatus() {

@@ -3,7 +3,8 @@ import KeyboardKit
 import SwiftUI
 
 /// KeyboardKit's keyboard dressed as the iOS 26 system keyboard, with the
-/// Control-V key and a band above the keys that shows translation status.
+/// Control-V key and a band above the keys: word suggestions while typing,
+/// the translation status while V works.
 ///
 /// Measured on the system keyboard (iPhone, 402 pt): 43 pt keys, 6 pt between
 /// keys, 11 pt between rows, circular 8 pt corners, every key the same white
@@ -16,12 +17,18 @@ struct ControlVKeyboardView: View {
     @ObservedObject var flow: TranslateFlow
     @ObservedObject private var keyboardContext: KeyboardContext
     @Environment(\.colorScheme) private var scheme
+    private let trail: SwipeTrail
+    /// Where the letter keys ended up, for swipe typing.
+    private let onKeyFrames: ([String: CGRect]) -> Void
 
-    init(services: Keyboard.Services, state: Keyboard.State, flow: TranslateFlow) {
+    init(services: Keyboard.Services, state: Keyboard.State, flow: TranslateFlow,
+         trail: SwipeTrail = SwipeTrail(), onKeyFrames: @escaping ([String: CGRect]) -> Void = { _ in }) {
         self.services = services
         self.state = state
         self._flow = ObservedObject(wrappedValue: flow)
         self._keyboardContext = ObservedObject(wrappedValue: state.keyboardContext)
+        self.trail = trail
+        self.onKeyFrames = onKeyFrames
     }
 
     /// The band above the keys. It is empty at rest, and it is what gives the
@@ -39,14 +46,24 @@ struct ControlVKeyboardView: View {
             state: state,
             services: services,
             buttonContent: { params in buttonContent(params.item.action, standard: params.view) },
-            buttonView: { $0.view },
+            buttonView: { $0.view.reportsKeyFrame(for: $0.item.action) },
             collapsedView: { $0.view },
             emojiKeyboard: { $0.view },
-            toolbar: { _ in Keyboard.Toolbar { StatusBand(flow: flow) } }
+            toolbar: { params in
+                Keyboard.Toolbar {
+                    StatusBand(flow: flow, suggestions: state.autocompleteContext.suggestions, onPick: params.autocompleteAction)
+                }
+            }
         )
         .keyboardButtonStyle { params in buttonStyle(params) }
         .keyboardCalloutActions { params in calloutActions(params) }
         .keyboardCalloutStyle(calloutStyle)
+        // A long press only counts while the finger stays put: once it has
+        // moved this far it is a swipe on its way, not a wait for accents.
+        .keyboardButtonGestureConfiguration(.init(longPressMaxDragDistance: 14))
+        .coordinateSpace(name: KeyFramesKey.space)
+        .overlay(SwipeTrailView(trail: trail))
+        .onPreferenceChange(KeyFramesKey.self) { onKeyFrames($0) }
         .keyboardToolbarStyle(.init(backgroundColor: .clear, height: Self.bandHeight, minHeight: Self.bandHeight))
         // KeyboardView sizes its toolbar slot from the autocomplete style.
         .autocompleteToolbarStyle(.init(height: Self.bandHeight))
@@ -132,10 +149,13 @@ struct ControlVKeyboardView: View {
     }
 }
 
-/// The band above the keys: empty at rest, the translation status while
-/// something happens, or the language and tone chips after a long press on V.
+/// The band above the keys: word suggestions while typing, the translation
+/// status while something happens, or the language and tone chips after a
+/// long press on V.
 struct StatusBand: View {
     @ObservedObject var flow: TranslateFlow
+    var suggestions: [Autocomplete.Suggestion] = []
+    var onPick: (Autocomplete.Suggestion) -> Void = { _ in }
 
     var body: some View {
         ZStack {
@@ -145,6 +165,8 @@ struct StatusBand: View {
             } else if flow.showsOptions {
                 options
                     .transition(.opacity)
+            } else if !suggestions.isEmpty {
+                SuggestionBar(suggestions: suggestions, onPick: onPick)
             }
         }
         .padding(.horizontal, 6)
@@ -212,6 +234,17 @@ struct StatusBand: View {
             } label: {
                 chip("slider.horizontal.3", flow.settings.tone.rawValue)
             }
+            // The keys' own language: layout (ñ) and whose words win a tie.
+            Menu {
+                ForEach(KeyboardLanguage.allCases, id: \.self) { language in
+                    Button { flow.select(keyboardLanguage: language) } label: {
+                        if language == flow.keyboardLanguage { Label("Keyboard: \(language.name)", systemImage: "checkmark") } else { Text("Keyboard: \(language.name)") }
+                    }
+                }
+            } label: {
+                chip("keyboard", flow.keyboardLanguage.code.uppercased())
+            }
+            .accessibilityIdentifier("keyboard.language")
             Spacer(minLength: 0)
             Button { flow.showsOptions = false } label: {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(6)

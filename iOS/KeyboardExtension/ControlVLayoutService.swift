@@ -56,11 +56,25 @@ extension KeyboardLayout.InputSet {
     }
 }
 
-/// The letter layout the phone's language expects.
-enum KeyboardLanguage {
-    case english, spanish
+/// The keyboard's language: which layout it shows (ñ or not) and whose words
+/// win a tie. Both languages are always understood (`TypingBrain`).
+enum KeyboardLanguage: String, CaseIterable {
+    case english = "en", spanish = "es"
 
+    var code: String { rawValue }
+    var other: KeyboardLanguage { self == .english ? .spanish : .english }
+    var name: String { self == .english ? "English" : "Español" }
+
+    private static let storageKey = "typing.keyboardLanguage"
+
+    /// The user's choice (long press on V), else the phone's language. Kept
+    /// in the extension's own defaults: they work without Full Access.
     static var current: KeyboardLanguage {
+        get { UserDefaults.standard.string(forKey: storageKey).flatMap(KeyboardLanguage.init) ?? device }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: storageKey) }
+    }
+
+    static var device: KeyboardLanguage {
         let code = Locale.preferredLanguages.first?.prefix(2).lowercased() ?? "en"
         return code == "es" ? .spanish : .english
     }

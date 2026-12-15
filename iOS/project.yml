@@ -125,6 +125,9 @@ targets:
     dependencies:
       - package: ControlVCore
         product: ControlVCore
+      # Word lists, suggestions and swipe typing (Sources/KeyboardEngine).
+      - package: ControlVCore
+        product: KeyboardEngine
       - package: KeyboardKit
         product: KeyboardKit
     info:
@@ -199,6 +202,11 @@ targets:
       - path: Sources/ControlViOS/App/DebugLaunch.swift
       - path: Shared
       - path: KeyboardExtension
+      # The keyboard's word lists: its typing code looks them up in its bundle.
+      - path: Resources/Keyboard/lexicon-en.bin
+        buildPhase: resources
+      - path: Resources/Keyboard/lexicon-es.bin
+        buildPhase: resources
       - path: ShareExtension
       - path: TranslationExtension
         excludes:
@@ -207,6 +215,8 @@ targets:
       - target: Control-V
       - package: ControlVCore
         product: ControlVCore
+      - package: ControlVCore
+        product: KeyboardEngine
       - package: KeyboardKit
         product: KeyboardKit
     settings:
@@ -236,6 +246,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Control-V
+        # TouchPath (Objective-C): multi-point drags for the swipe typing tests.
+        SWIFT_OBJC_BRIDGING_HEADER: Tests/UITests/TouchPath.h
 schemes:
   Control-V:
     build:

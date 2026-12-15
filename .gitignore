@@ -47,3 +47,6 @@ local/
 *.p8
 *.mobileprovision
 .env.*
+
+# Downloaded word-list sources (scripts/keyboard-lexicon/build.py refetches them)
+scripts/keyboard-lexicon/.cache/

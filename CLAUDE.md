@@ -19,6 +19,7 @@ Sources/ControlVCore/            # Platform-agnostic logic (to be ported to C# f
                DeviceIdentityStore (installID), CtrlVCloudProvider (translate endpoint), PromptBuilder, ModelRouter (display only),
                TrialTranslationService, FeedbackClient, FeedbackPromptTracker, TranslationService (TranslationProvider protocol)
   Utilities/   Constants (endpoints from Info.plist keys)
+Sources/KeyboardEngine/          # iOS keyboard's typing engine, pure Swift (word lists, autocorrect, swipe decoder); tested on the Mac
 Sources/InstantTranslator/       # macOS shell
   App/         AppDelegate (status item, popover, island), NativePopoverHostingController, TranslationIslandOverlayController,
                MenuPreviewWindowController + MenuSnapshotRenderer (headless popover PNGs)
@@ -37,7 +38,9 @@ scripts/                         # build-release.sh, generate-appcast.sh, build-
                                  # ios-upload.sh (archive+sign+upload), ios-signing-setup.sh, asc-api.js (App Store Connect API)
 .github/workflows/release.yml    # Tag vX.Y.Z → build, sign, notarize, DMG, GitHub Release, appcast
 iOS/                             # iOS client (XcodeGen: app + share, keyboard and translation extensions, snapshot + UI tests).
-                                 # Keyboard = KeyboardKit 9.9.1 (MIT) + our layout/style/action layer. App Store app ID 6814210564.
+                                 # Keyboard = KeyboardKit 9.9.1 (MIT) + our layout/style/action layer + our own
+                                 # suggestions, autocorrect and swipe typing (KeyboardEngine), English and Spanish
+                                 # at once. App Store app ID 6814210564.
                                  # See iOS/README.md.
 windows/                         # Windows client (.NET 8). ControlV.Core = C# port of ControlVCore (builds/tests on any OS:
                                  # `dotnet test windows/ControlV.sln`); ControlV.App (WPF) lands in Phase 2. CI: windows-ci.yml
@@ -65,6 +68,12 @@ windows/                         # Windows client (.NET 8). ControlV.Core = C# p
   certificate (`TPWX6878K9`) by SHA-1: other apps of the team (Good Problem, YaPago, uyqueheavy) have their own
   same-named certificates, one in the login keychain. Never revoke `TPWX6878K9`; the team's certificate map and the
   rules for other apps are in iOS/README.md ("Certificates on the Viko Holdings team").
+- **The iOS keyboard's typing engine is measured, not eyeballed.** Any change to `Sources/KeyboardEngine` or to the word
+  lists (`scripts/keyboard-lexicon/build.py`) is judged by `swift test -c release -Xswiftc -enable-testing --filter
+  KeyboardEngineTests` (typo and swipe accuracy on the shipped lists; thresholds and the last numbers are in
+  iOS/README.md, "Typing help"). No `UITextChecker` or anything else that loads system dictionaries in the keyboard: it
+  cost 14 MB in a process iOS kills for memory (the engine costs 1.3 MB). Never impose a Spanish accent on a verb twin
+  ("busco"/"buscó") nor touch an accent or a mid-sentence capital the user typed.
 - **Validate behavior empirically**: probe the live endpoint (curl), query the DB (Management API), read the app's Debug panel. Prompt instructions are not guarantees; put invariants in the server sanitizer.
 - Existing users' settings must survive every migration (`AppSettings` decodes the legacy flat shape and mirrors profile 0 back for downgrades).
 
