@@ -35,13 +35,18 @@ struct AccountTabView: View {
                         statusHero
                         accountCard
                         linksCard
-                        Text("Control-V \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .padding(.top, 6)
                     }
                     .opacity(isSetUp ? 1 : 0.4)
                     .disabled(!isSetUp)
+
+                    // Outside the setup gate: deleting the account must stay
+                    // reachable whatever else is unfinished (App Review 5.1.1(v)).
+                    if let email = signedInEmail { dangerZone(email: email) }
+
+                    Text("Control-V \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 6)
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 32)
@@ -146,15 +151,6 @@ struct AccountTabView: View {
                         .buttonStyle(GlassButtonStyle())
                         .fixedSize()
                 }
-                // Its own flag: `license.isLoading` is also true during every
-                // background status refresh, which would flash a spinner here.
-                Button(role: .destructive) { confirmingDeletion = true } label: {
-                    if isDeleting { ProgressView() } else { Label("Delete account", systemImage: "trash") }
-                }
-                .font(.subheadline)
-                .foregroundStyle(.red)
-                .disabled(isDeleting)
-                .accessibilityIdentifier("account.delete")
             } else {
                 Text("One subscription covers all your devices. Sign in with the email you use on the Mac app.")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -165,6 +161,46 @@ struct AccountTabView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(22)
+    }
+
+    /// Account deletion on its own, last on the page and marked as
+    /// dangerous, so nobody reaches it by accident; the alert still asks.
+    private func dangerZone(email: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Danger zone")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.red)
+                .textCase(.uppercase)
+                .padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Delete account").font(.headline)
+                    Text("Permanently deletes \(email) and its data, and signs you out on all your devices. This can't be undone.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // Its own flag: `license.isLoading` is also true during every
+                // background status refresh, which would flash a spinner here.
+                Button(role: .destructive) { confirmingDeletion = true } label: {
+                    Group {
+                        if isDeleting { ProgressView().tint(.red) } else { Label("Delete account", systemImage: "trash") }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+                .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .disabled(isDeleting)
+                .accessibilityIdentifier("account.delete")
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.red.opacity(0.35), lineWidth: 1))
+        }
+        .padding(.top, 10)
     }
 
     private var linksCard: some View {

@@ -550,6 +550,21 @@ final class SetupFlowUITests: XCTestCase {
         }
     }
 
+    /// Account deletion sits alone at the bottom of Account, in a danger zone,
+    /// not in the Sync card (screenshot: account-danger-zone).
+    func test_app_accountDangerZone() {
+        app.launchArguments = ["-ui.tab", "account", "-ui.setupState", "both", "-ui.licenseState", "active", "-ui.fakeSignedIn", "1"]
+        app.launch()
+        let delete = app.buttons["account.delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10), "Delete account")
+        app.swipeUp()
+        sleep(1)
+        save("account-danger-zone", of: app)
+        let header = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Danger zone'")).firstMatch
+        XCTAssertTrue(header.exists, "Danger zone header")
+        XCTAssertGreaterThan(delete.frame.minY, header.frame.maxY, "the button is inside the danger zone")
+    }
+
     /// "Use another email" signs out and opens sign-in; close that sheet.
     private func signOutFromPaywall() {
         app.buttons["paywall.switchAccount"].tap()
